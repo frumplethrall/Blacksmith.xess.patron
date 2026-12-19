@@ -1,0 +1,7 @@
+LIBRARY libxess_fg.dll
+EXPORTS
+    xessFGGetVersion
+    xessFGVKCreateContext
+    xessFGDestroyContext
+    xessFGVKInit
+    xessFGVKExecute

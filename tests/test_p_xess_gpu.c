@@ -3,12 +3,14 @@
  * Pure-C23 Option A GPU test for Patron "xess.v1" (Intel XeSS 1 & 2 -> Forge doorways).
  */
 #include "p_xess_contract.h"
+#include "bs_abi_guest_rpc.h"
 #include "bs_shopkeep_host.h"
 #include "bs_bellows_mem_ops.h"
 #include "bs_forge_display_contract.h"
 #include "bs_forge_frame_contract.h"
 #include "bs_forge_resource_contract.h"
 #include "bs_forge_sync_contract.h"
+#include "p_xess_rpc.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -172,6 +174,48 @@ int main(void) {
         }
         if (!fg_ok) { fprintf(stderr, "[FAIL] T3_XESS_FG\n"); fails++; }
         else        { printf("[PASS] T3_XESS_FG: XeSS 2 FrameGen -> M5 FrameInterp exact\n"); }
+
+        /* T4: Generic Guest RPC capability ("guest.rpc.xess") end-to-end contract */
+        int rpc_ok = 0;
+        bs_cap_info_v1_t rinfo;
+        bs_mem_zero(NULL, &rinfo, sizeof(rinfo));
+        const bs_guest_rpc_service_v1_t *rpc =
+            (bs_host_resolve_capability(host, BS_CAP_DOMAIN_POLISH, P_XESS_RPC_CAP_NAME, &rinfo) == BS_FORGE_OK)
+                ? (const bs_guest_rpc_service_v1_t *)rinfo.service_ptr : NULL;
+        if (rpc && rpc->size >= (uint32_t)sizeof(*rpc) && rpc->abi_version == BS_GUEST_RPC_ABI_V1 && rpc->call) {
+            p_xess_rpc_caps_t rcaps = { 0u, 0u };
+            p_xess_rpc_opt_res_in_t oin = { 1920u, 1080u, P_XESS_QUALITY_QUALITY, 0u };
+            p_xess_rpc_opt_res_out_t oout = { 0u, 0u };
+            p_xess_rpc_handle_t rctx = { 0u };
+            uint32_t olen = 0u;
+            if (rpc->call(rpc->ctx, P_XESS_RPC_OP_GET_CAPS, NULL, 0u, &rcaps, sizeof(rcaps), &olen) == BS_FORGE_OK &&
+                olen == sizeof(rcaps) && rcaps.sr_supported &&
+                rpc->call(rpc->ctx, P_XESS_RPC_OP_OPTIMAL_RES, &oin, sizeof(oin), &oout, sizeof(oout), &olen) == BS_FORGE_OK &&
+                oout.in_w == 1280u && oout.in_h == 720u &&
+                rpc->call(rpc->ctx, P_XESS_RPC_OP_CREATE_CTX, NULL, 0u, &rctx, sizeof(rctx), &olen) == BS_FORGE_OK &&
+                rctx.handle != 0u) {
+                p_xess_rpc_scales_t sc = { rctx.handle, 0u, 1.0f, -1.0f };
+                p_xess_rpc_init_sr_t sr = {
+                    rctx.handle, 128u, 128u, 256u, 256u, P_XESS_QUALITY_PERFORMANCE,
+                    P_XESS_INIT_FLAG_INVERTED_DEPTH | P_XESS_INIT_FLAG_LDR_INPUT_COLOR,
+                    0u, 0u, 0u, 0u
+                };
+                p_xess_rpc_exec_t ex = { 0 };
+                ex.ctx_handle = rctx.handle; ex.color_slot = 1u; ex.output_slot = 2u;
+                ex.exposure_scale = 1.0f; ex.reset_history = 1u;
+                bs_core_fx_encode_t fxp;
+                bs_mem_zero(NULL, &fxp, sizeof(fxp));
+                if (rpc->call(rpc->ctx, P_XESS_RPC_OP_SET_SCALES, &sc, sizeof(sc), NULL, 0u, NULL) == BS_FORGE_OK &&
+                    rpc->call(rpc->ctx, P_XESS_RPC_OP_INIT_SR, &sr, sizeof(sr), NULL, 0u, NULL) == BS_FORGE_OK &&
+                    rpc->call(rpc->ctx, P_XESS_RPC_OP_PREPARE_EXEC, &ex, sizeof(ex), &fxp, sizeof(fxp), &olen) == BS_FORGE_OK &&
+                    olen == sizeof(fxp) && (fxp.fx_slot & BS_POLISH_FX_ID_TAG) != 0u &&
+                    rpc->call(rpc->ctx, P_XESS_RPC_OP_DESTROY_CTX, &rctx, sizeof(rctx), NULL, 0u, NULL) == BS_FORGE_OK) {
+                    rpc_ok = 1;
+                }
+            }
+        }
+        if (!rpc_ok) { fprintf(stderr, "[FAIL] T4_GUEST_RPC\n"); fails++; }
+        else         { printf("[PASS] T4_GUEST_RPC: guest.rpc.xess caps/res/ctx/scales/init/prepare/destroy exact\n"); }
 
         for (uint32_t i = 0u; i < 9u; i++) res->vt->destroy_tex(res->res, tex[i], 0ull);
     }

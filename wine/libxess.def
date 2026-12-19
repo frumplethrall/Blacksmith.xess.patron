@@ -1,0 +1,22 @@
+LIBRARY libxess.dll
+EXPORTS
+    xessGetVersion
+    xessGetIntelXeFXVersion
+    xessIsOptimalDriver
+    xessVKGetRequiredInstanceExtensions
+    xessVKGetRequiredDeviceExtensions
+    xessVKGetRequiredDeviceFeatures
+    xessVKCreateContext
+    xessDestroyContext
+    xessGetOptimalInputResolution
+    xessGetInputResolution
+    xessGetProperties
+    xessSetJitterScale
+    xessSetVelocityScale
+    xessSetExposureMultiplier
+    xessSetMaxResponsiveMaskValue
+    xessSetLoggingCallback
+    xessSetContextParameterF
+    xessVKBuildPipelines
+    xessVKInit
+    xessVKExecute

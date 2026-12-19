@@ -8,11 +8,13 @@
  * Rule 6: ZERO mutable globals.
  */
 #include "p_xess_contract.h"
+#include "bs_abi_guest_rpc.h"
 #include "bs_forge_runtime_contract.h"
 #include "bs_bellows_lock.h"
 #include "bs_bellows_mem_ops.h"
 #include "bs_forge_frame_contract.h"
 #include "bs_forge_polish_contract.h"
+#include "p_xess_rpc.h"
 
 #include <string.h>
 
@@ -42,7 +44,8 @@ typedef struct xess_patron_ctx {
     uint32_t                            live_scalers;
     bs_lock_t                           lock;
     xess_ctx_slot_t                     ctxs[P_XESS_MAX_CTXS];
-    p_xess_service_v1_t                service;
+    p_xess_service_v1_t                 service;
+    bs_guest_rpc_service_v1_t           rpc_service;
 } xess_patron_ctx_t;
 
 static uint32_t xess_map_quality(uint32_t q) {
@@ -310,6 +313,138 @@ static int xess_execute_direct(void *ctx, struct bs_core_cmd_enc *enc_or_null,
                ? BS_FORGE_OK : BS_FORGE_ERR_INVALID;
 }
 
+typedef int (*xess_rpc_fn_t)(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                             void *out_buf, uint32_t out_cap, uint32_t *out_len);
+
+static int xess_rpc_get_caps(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                             void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    (void)in_buf; (void)in_len;
+    if (!out_buf || out_cap < (uint32_t)sizeof(p_xess_rpc_caps_t)) return BS_FORGE_ERR_INVALID;
+    p_xess_rpc_caps_t caps = { 0u, 0u };
+    int rc = xess_get_caps(s, &caps.sr_supported, &caps.fg_supported);
+    if (rc != BS_FORGE_OK) return rc;
+    (void)bs_mem_copy(NULL, out_buf, out_cap, &caps, sizeof(caps));
+    if (out_len) *out_len = (uint32_t)sizeof(caps);
+    return BS_FORGE_OK;
+}
+
+static int xess_rpc_optimal_res(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                                void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    if (!in_buf || in_len < (uint32_t)sizeof(p_xess_rpc_opt_res_in_t) ||
+        !out_buf || out_cap < (uint32_t)sizeof(p_xess_rpc_opt_res_out_t)) {
+        return BS_FORGE_ERR_INVALID;
+    }
+    p_xess_rpc_opt_res_in_t req;
+    (void)bs_mem_copy(NULL, &req, sizeof(req), in_buf, sizeof(req));
+    p_xess_rpc_opt_res_out_t rep = { 0u, 0u };
+    int rc = xess_get_optimal_input_res(s, req.out_w, req.out_h, req.quality, &rep.in_w, &rep.in_h);
+    if (rc != BS_FORGE_OK) return rc;
+    (void)bs_mem_copy(NULL, out_buf, out_cap, &rep, sizeof(rep));
+    if (out_len) *out_len = (uint32_t)sizeof(rep);
+    return BS_FORGE_OK;
+}
+
+static int xess_rpc_create_ctx(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                               void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    (void)in_buf; (void)in_len;
+    if (!out_buf || out_cap < (uint32_t)sizeof(p_xess_rpc_handle_t)) return BS_FORGE_ERR_INVALID;
+    p_xess_rpc_handle_t rep = { 0u };
+    int rc = xess_create_ctx(s, &rep.handle);
+    if (rc != BS_FORGE_OK) return rc;
+    (void)bs_mem_copy(NULL, out_buf, out_cap, &rep, sizeof(rep));
+    if (out_len) *out_len = (uint32_t)sizeof(rep);
+    return BS_FORGE_OK;
+}
+
+static int xess_rpc_destroy_ctx(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                                void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    (void)out_buf; (void)out_cap; (void)out_len;
+    if (!in_buf || in_len < (uint32_t)sizeof(p_xess_rpc_handle_t)) return BS_FORGE_ERR_INVALID;
+    p_xess_rpc_handle_t req;
+    (void)bs_mem_copy(NULL, &req, sizeof(req), in_buf, sizeof(req));
+    xess_destroy_ctx(s, req.handle);
+    return BS_FORGE_OK;
+}
+
+static int xess_rpc_set_scales(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                               void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    (void)out_buf; (void)out_cap; (void)out_len;
+    if (!in_buf || in_len < (uint32_t)sizeof(p_xess_rpc_scales_t)) return BS_FORGE_ERR_INVALID;
+    p_xess_rpc_scales_t req;
+    (void)bs_mem_copy(NULL, &req, sizeof(req), in_buf, sizeof(req));
+    return req.is_velocity ? xess_set_velocity_scale(s, req.ctx_handle, req.x, req.y)
+                           : xess_set_jitter_scale(s, req.ctx_handle, req.x, req.y);
+}
+
+static int xess_rpc_init_sr(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                            void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    (void)out_buf; (void)out_cap; (void)out_len;
+    if (!in_buf || in_len < (uint32_t)sizeof(p_xess_rpc_init_sr_t)) return BS_FORGE_ERR_INVALID;
+    p_xess_rpc_init_sr_t req;
+    (void)bs_mem_copy(NULL, &req, sizeof(req), in_buf, sizeof(req));
+    p_xess_init_sr_desc_t d = {
+        req.ctx_handle, req.input_w, req.input_h, req.output_w, req.output_h,
+        req.quality_setting, req.init_flags, req.color_mtl_fmt, req.output_mtl_fmt,
+        req.depth_mtl_fmt, req.motion_mtl_fmt
+    };
+    return xess_init_sr(s, &d);
+}
+
+static int xess_rpc_init_fg(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                            void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    (void)out_buf; (void)out_cap; (void)out_len;
+    if (!in_buf || in_len < (uint32_t)sizeof(p_xess_rpc_init_fg_t)) return BS_FORGE_ERR_INVALID;
+    p_xess_rpc_init_fg_t req;
+    (void)bs_mem_copy(NULL, &req, sizeof(req), in_buf, sizeof(req));
+    p_xess_init_fg_desc_t d = {
+        req.ctx_handle, req.width, req.height, req.init_flags,
+        req.color_mtl_fmt, req.output_mtl_fmt, req.depth_mtl_fmt, req.motion_mtl_fmt
+    };
+    return xess_init_fg(s, &d);
+}
+
+static int xess_rpc_prepare_exec(xess_patron_ctx_t *s, const void *in_buf, uint32_t in_len,
+                                 void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    if (!in_buf || in_len < (uint32_t)sizeof(p_xess_rpc_exec_t) ||
+        !out_buf || out_cap < (uint32_t)sizeof(bs_core_fx_encode_t)) {
+        return BS_FORGE_ERR_INVALID;
+    }
+    p_xess_rpc_exec_t req;
+    (void)bs_mem_copy(NULL, &req, sizeof(req), in_buf, sizeof(req));
+    p_xess_exec_desc_t ed = {
+        req.ctx_handle, req.is_fg, req.color_slot, req.color_gen,
+        req.prev_color_slot, req.prev_color_gen, req.output_slot, req.output_gen,
+        req.depth_slot, req.depth_gen, req.motion_slot, req.motion_gen,
+        req.jitter_x, req.jitter_y, req.exposure_scale, req.delta_time,
+        req.near_plane, req.far_plane, req.fov_rad, req.reset_history
+    };
+    bs_core_fx_encode_t fxp;
+    int rc = xess_prepare_exec(s, &ed, &fxp);
+    if (rc != BS_FORGE_OK) return rc;
+    (void)bs_mem_copy(NULL, out_buf, out_cap, &fxp, sizeof(fxp));
+    if (out_len) *out_len = (uint32_t)sizeof(fxp);
+    return BS_FORGE_OK;
+}
+
+static const xess_rpc_fn_t kXessRpcOps[P_XESS_RPC_OP_COUNT] = {
+    [P_XESS_RPC_OP_GET_CAPS]     = xess_rpc_get_caps,
+    [P_XESS_RPC_OP_OPTIMAL_RES]  = xess_rpc_optimal_res,
+    [P_XESS_RPC_OP_CREATE_CTX]   = xess_rpc_create_ctx,
+    [P_XESS_RPC_OP_DESTROY_CTX]  = xess_rpc_destroy_ctx,
+    [P_XESS_RPC_OP_SET_SCALES]   = xess_rpc_set_scales,
+    [P_XESS_RPC_OP_INIT_SR]      = xess_rpc_init_sr,
+    [P_XESS_RPC_OP_INIT_FG]      = xess_rpc_init_fg,
+    [P_XESS_RPC_OP_PREPARE_EXEC] = xess_rpc_prepare_exec,
+};
+
+static int xess_rpc_call(void *ctx, uint32_t sub_op, const void *in_buf, uint32_t in_len,
+                         void *out_buf, uint32_t out_cap, uint32_t *out_len) {
+    xess_patron_ctx_t *s = (xess_patron_ctx_t *)ctx;
+    if (out_len) *out_len = 0u;
+    if (!s || sub_op >= P_XESS_RPC_OP_COUNT || !kXessRpcOps[sub_op]) return BS_FORGE_ERR_INVALID;
+    return kXessRpcOps[sub_op](s, in_buf, in_len, out_buf, out_cap, out_len);
+}
+
 static int xess_patron_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     if (!svc || !out_ctx || !svc->lookup_service) return BS_FORGE_ERR_INVALID;
     const bs_forge_polish_service_v1_t *ps = bs_forge_lookup_polish_v1(svc);
@@ -338,6 +473,12 @@ static int xess_patron_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     s->service.prepare_exec          = xess_prepare_exec;
     s->service.execute_direct        = xess_execute_direct;
 
+    s->rpc_service.size        = (uint32_t)sizeof(s->rpc_service);
+    s->rpc_service.abi_version = BS_GUEST_RPC_ABI_V1;
+    s->rpc_service.ctx         = s;
+    s->rpc_service.call        = xess_rpc_call;
+    s->rpc_service.exec_batch  = NULL;
+
     if (svc->size >= (uint32_t)sizeof(bs_forge_services_v1_t) && svc->register_capability) {
         bs_cap_desc_v1_t cap = {
             (uint32_t)sizeof(bs_cap_desc_v1_t), BS_CAP_DOMAIN_POLISH,
@@ -345,6 +486,12 @@ static int xess_patron_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
             BS_CAP_PRIO_BUILTIN, BS_FORGE_ABI_VERSION, 0u, &s->service
         };
         (void)svc->register_capability(svc->host_ctx, svc->self_service_id, &cap);
+        bs_cap_desc_v1_t rpc_cap = {
+            (uint32_t)sizeof(bs_cap_desc_v1_t), BS_CAP_DOMAIN_POLISH,
+            P_XESS_RPC_CAP_NAME, "xess.rpc.2.0", BS_CAP_VERSION(2u, 0u, 0u),
+            BS_CAP_PRIO_BUILTIN, BS_GUEST_RPC_ABI_V1, 0u, &s->rpc_service
+        };
+        (void)svc->register_capability(svc->host_ctx, svc->self_service_id, &rpc_cap);
     }
 
     *out_ctx = s;
@@ -372,6 +519,7 @@ static void *xess_patron_query_service(void *ctx, const char *service_name) {
     xess_patron_ctx_t *s = (xess_patron_ctx_t *)ctx;
     if (!s || !service_name) return NULL;
     if (strcmp(service_name, P_XESS_SERVICE_NAME) == 0) return &s->service;
+    if (strcmp(service_name, P_XESS_RPC_CAP_NAME) == 0) return &s->rpc_service;
     return NULL;
 }
 

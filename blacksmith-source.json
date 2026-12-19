@@ -1,0 +1,27 @@
+{
+  "schema": "blacksmith.source.v1",
+  "kind": "patron",
+  "id": "xess",
+  "name": "Intel XeSS Upscaler Patron",
+  "description": "Translates Intel XeSS upscaling and frame generation calls onto Apple Silicon MetalFX.",
+  "owner": "frumplethrall",
+  "repo": "frumplethrall/Blacksmith.xess.patron",
+  "homepage": "https://github.com/frumplethrall/Blacksmith.xess.patron",
+  "version": "0.2.0.0",
+  "abi_gen": 4,
+  "min_sdk_version": "0.4.0.0",
+  "provides": [
+    "polish.xess",
+    "guest.rpc.xess"
+  ],
+  "requires": [],
+  "assets": [
+    {
+      "role": "patron",
+      "filename": "xess.patron.zip",
+      "url": "https://github.com/frumplethrall/Blacksmith.xess.patron/releases/latest/download/xess.patron.zip",
+      "sha256": "",
+      "bytes": 0
+    }
+  ]
+}
