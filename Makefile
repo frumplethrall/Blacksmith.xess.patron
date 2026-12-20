@@ -11,7 +11,7 @@ include $(subst $(_BS_SP),\$(_BS_SP),$(BLACKSMITH_SDK))/share/blacksmith-sdk.mk
 
 PATRON_NAME     := xess
 PATRON_TITLE    := Intel XeSS Upscaler Patron
-PATRON_VERSION  := 0.2.0.0
+PATRON_VERSION  := 0.2.1.0
 PATRON_PROVIDES := polish.xess, guest.rpc.xess
 PATRON_REQUIRES := 
 
