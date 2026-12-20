@@ -1,0 +1,9 @@
+# Blacksmith Patron Self-Test Profile — xess.patron
+schema = 1
+name = Intel XeSS 2 / MetalFX Temporal Upscaler
+kind = upscaler
+capability = selftest.gfx.xess
+requires =
+stage_ms = 2600
+show_huds = 1
+description = Upscales a half-resolution rotating RGB triangle through XeSS and MetalFX Temporal.
