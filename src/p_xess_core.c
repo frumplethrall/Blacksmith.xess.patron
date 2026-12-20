@@ -20,6 +20,7 @@
 #include "bs_forge_temper_contract.h"
 #include "bs_nibbler.h"
 #include "p_xess_rpc.h"
+#include "p_xess_selftest.h"
 
 #include <string.h>
 
@@ -57,6 +58,7 @@ typedef struct xess_patron_ctx {
     xess_ctx_slot_t                       ctxs[P_XESS_MAX_CTXS];
     p_xess_service_v1_t                   service;
     bs_guest_rpc_service_v1_t             rpc_service;
+    p_xess_selftest_t                     selftest;
 } xess_patron_ctx_t;
 
 static uint32_t xess_map_quality(uint32_t q) {
@@ -520,6 +522,7 @@ static int xess_patron_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
             BS_CAP_PRIO_DROPIN, BS_GUEST_RPC_ABI_V1, 0u, &s->rpc_service
         };
         (void)svc->register_capability(svc->host_ctx, svc->self_service_id, &rpc_cap);
+        p_xess_selftest_register(&s->selftest, svc, &s->service, s->frame, s->res, s->disp, s->sync);
     }
 
     *out_ctx = s;
@@ -529,6 +532,7 @@ static int xess_patron_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
 static void xess_patron_shutdown(void *ctx) {
     xess_patron_ctx_t *s = (xess_patron_ctx_t *)ctx;
     if (!s) return;
+    p_xess_selftest_cleanup(&s->selftest);
     if (s->polish) {
         bs_lock_lock(&s->lock);
         for (uint32_t i = 0u; i < P_XESS_MAX_CTXS; i++) {
