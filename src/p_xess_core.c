@@ -12,8 +12,13 @@
 #include "bs_forge_runtime_contract.h"
 #include "bs_bellows_lock.h"
 #include "bs_bellows_mem_ops.h"
+#include "bs_forge_display_contract.h"
 #include "bs_forge_frame_contract.h"
 #include "bs_forge_polish_contract.h"
+#include "bs_forge_resource_contract.h"
+#include "bs_forge_sync_contract.h"
+#include "bs_forge_temper_contract.h"
+#include "bs_nibbler.h"
 #include "p_xess_rpc.h"
 
 #include <string.h>
@@ -39,13 +44,19 @@ typedef struct xess_ctx_slot {
 } xess_ctx_slot_t;
 
 typedef struct xess_patron_ctx {
-    bs_forge_services_v1_t              svc;
-    const bs_forge_polish_service_v1_t *polish;
-    uint32_t                            live_scalers;
-    bs_lock_t                           lock;
-    xess_ctx_slot_t                     ctxs[P_XESS_MAX_CTXS];
-    p_xess_service_v1_t                 service;
-    bs_guest_rpc_service_v1_t           rpc_service;
+    bs_forge_services_v1_t                svc;
+    const bs_forge_polish_service_v1_t   *polish;
+    const bs_forge_frame_service_v1_t    *frame;
+    const bs_forge_resource_service_v1_t *res;
+    const bs_forge_display_service_v1_t  *disp;
+    const bs_forge_sync_service_v1_t     *sync;
+    const bs_forge_temper_service_v1_t   *temper;
+    bs_nibbler_t                         *nib;
+    uint32_t                              live_scalers;
+    bs_lock_t                             lock;
+    xess_ctx_slot_t                       ctxs[P_XESS_MAX_CTXS];
+    p_xess_service_v1_t                   service;
+    bs_guest_rpc_service_v1_t             rpc_service;
 } xess_patron_ctx_t;
 
 static uint32_t xess_map_quality(uint32_t q) {
@@ -161,6 +172,13 @@ static int xess_set_velocity_scale(void *ctx, uint32_t h, float x, float y) {
 
 static int xess_init_scaler(xess_patron_ctx_t *s, uint32_t ctx_handle, int is_fg,
                             const bs_core_fx_desc_t *fxd, uint32_t norm_flags, uint32_t init_flags) {
+    if (s->temper && s->temper->vt && s->temper->vt->validate_tex_dims &&
+        !s->temper->vt->validate_tex_dims(s->temper->temper, BS_TEMPER_TEX_DIM_2D,
+                                          fxd->output_w, fxd->output_h, 1u)) {
+        if (s->nib) bs_nibbler_fault(s->nib, "patron.xess", BS_NIB_LEVEL_ERROR, "temper_dim_oob",
+                                     "xess_init_scaler", fxd->output_w, fxd->output_h, 0u, NULL, 0u);
+        return BS_FORGE_ERR_INVALID;
+    }
     bs_lock_lock(&s->lock);
     xess_ctx_slot_t *c = &s->ctxs[ctx_handle - 1u];
     if (!c->in_use) {
@@ -176,6 +194,8 @@ static int xess_init_scaler(xess_patron_ctx_t *s, uint32_t ctx_handle, int is_fg
     bs_fx_id fid = s->polish->vt->fx_create(s->polish->polish, fxd);
     if (!BS_FX_ID_IS_VALID(fid)) {
         bs_lock_unlock(&s->lock);
+        if (s->nib) bs_nibbler_fault(s->nib, "patron.xess", BS_NIB_LEVEL_ERROR, "fx_create_failed",
+                                     "xess_init_scaler", fxd->output_w, fxd->output_h, 0u, NULL, (uint32_t)is_fg);
         return BS_FORGE_ERR_INVALID;
     }
     dst->fx_id         = fid;
@@ -297,9 +317,11 @@ static int xess_execute_direct(void *ctx, struct bs_core_cmd_enc *enc_or_null,
                                const bs_anvil_polish_fx_ids_t *tex_ids,
                                const p_xess_exec_desc_t *exec) {
     xess_patron_ctx_t *s = (xess_patron_ctx_t *)ctx;
-    if (!s || !s->polish || !tex_ids || !exec) return BS_FORGE_ERR_INVALID;
-    const bs_forge_frame_service_v1_t *fs = bs_forge_lookup_frame_v1(&s->svc);
-    if (!fs || !fs->vt->emit_polish_fx || !fs->vt->enc_primary) return BS_FORGE_ERR_INVALID;
+    if (!s || !s->polish || !s->frame || !s->frame->vt->emit_polish_fx || !s->frame->vt->enc_primary ||
+        !tex_ids || !exec) {
+        return BS_FORGE_ERR_INVALID;
+    }
+    const bs_forge_frame_service_v1_t *fs = s->frame;
 
     bs_core_fx_encode_t fxp;
     int rc = xess_prepare_exec(ctx, exec, &fxp);
@@ -457,6 +479,12 @@ static int xess_patron_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     if (!s) return BS_FORGE_ERR_NOMEM;
     s->svc    = *svc;
     s->polish = ps;
+    s->frame  = bs_forge_lookup_frame_v1(svc);
+    s->res    = bs_forge_lookup_resource_v1(svc);
+    s->disp   = bs_forge_lookup_display_v1(svc);
+    s->sync   = bs_forge_lookup_sync_v1(svc);
+    s->temper = bs_forge_lookup_temper_v1(svc);
+    s->nib    = bs_forge_lookup_nibbler_v1(svc);
     s->lock   = (bs_lock_t)BS_LOCK_INIT;
 
     s->service.size                  = (uint32_t)sizeof(s->service);
@@ -482,14 +510,14 @@ static int xess_patron_init(const bs_forge_services_v1_t *svc, void **out_ctx) {
     if (svc->size >= (uint32_t)sizeof(bs_forge_services_v1_t) && svc->register_capability) {
         bs_cap_desc_v1_t cap = {
             (uint32_t)sizeof(bs_cap_desc_v1_t), BS_CAP_DOMAIN_POLISH,
-            "polish.xess", "xess.builtin.2.0", BS_CAP_VERSION(2u, 0u, 0u),
-            BS_CAP_PRIO_BUILTIN, BS_FORGE_ABI_VERSION, 0u, &s->service
+            "polish.xess", "xess.patron.2.0", BS_CAP_VERSION(2u, 0u, 0u),
+            BS_CAP_PRIO_DROPIN, BS_FORGE_ABI_VERSION, 0u, &s->service
         };
         (void)svc->register_capability(svc->host_ctx, svc->self_service_id, &cap);
         bs_cap_desc_v1_t rpc_cap = {
             (uint32_t)sizeof(bs_cap_desc_v1_t), BS_CAP_DOMAIN_POLISH,
             P_XESS_RPC_CAP_NAME, "xess.rpc.2.0", BS_CAP_VERSION(2u, 0u, 0u),
-            BS_CAP_PRIO_BUILTIN, BS_GUEST_RPC_ABI_V1, 0u, &s->rpc_service
+            BS_CAP_PRIO_DROPIN, BS_GUEST_RPC_ABI_V1, 0u, &s->rpc_service
         };
         (void)svc->register_capability(svc->host_ctx, svc->self_service_id, &rpc_cap);
     }
