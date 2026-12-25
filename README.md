@@ -1,32 +1,36 @@
 # Blacksmith Intel XeSS Patron (`frumplethrall/Blacksmith.xess.patron`)
 
-The **Intel XeSS Patron (`xess.patron`)** translates **Intel XeSS** (`libxess.dll`) and **XeSS Frame Generation** (`libxess_fg.dll`) calls directly onto Apple Silicon **MetalFX** — enabling native Apple Silicon temporal upscaling and frame interpolation in games with XeSS support.
+[![Latest Release](https://img.shields.io/github/v/release/frumplethrall/Blacksmith.xess.patron?display_name=tag&label=Release)](https://github.com/frumplethrall/Blacksmith.xess.patron/releases/latest)
 
-- **Patron Version:** `0.2.1.0` (Minimum Blacksmith SDK: `0.4.2.0`, `sdk_abi = 1`)
-- **Provides:** `polish.xess`, `guest.rpc.xess`
-- **Requires:** None (Blacksmith Forge Runtime only)
-- **Bundled Wine Payloads:** `libxess.dll`, `libxess_fg.dll` (`wine_override = native`)
-- **Category:** Upscaling & FrameGen *(Optional)*
+**Blacksmith Intel XeSS Patron (`xess.patron`)** translates Intel XeSS (`libxess.dll`) and XeSS Frame Generation (`libxess_fg.dll`) calls directly onto Apple Silicon **MetalFX** temporal upscaling and frame interpolation through [Blacksmith Forge](https://github.com/frumplethrall/Blacksmith.forge).
+
+Built strictly against the [Blacksmith SDK](https://github.com/frumplethrall/Blacksmith.sdk) as a clean-room ABI translation layer, `xess.patron` bundles ARM64EC and x64 `libxess.dll` and `libxess_fg.dll` Wine guest shims that stage atomically into a game prefix at launch and unwind cleanly on exit.
+
+- **Capabilities Provided:** `polish.xess`, `guest.rpc.xess`
+- **Dependencies:** Standalone (requires no other Patron)
+- **License:** [MIT License](LICENSE)
 
 ---
 
-## How `xess.patron` Works
+## How It Works
 
 ```mermaid
 flowchart LR
-    GAME["Windows Game with Intel XeSS\n(libxess.dll · libxess_fg.dll)"]
-    ING["Shopkeep Ingress\n(guest.rpc.xess + Vulkan Interop)"]
-    XESS["xess.patron (MH_BUNDLE)\nXeSS Quality & Jitter Normalization"]
-    FG["Blacksmith Forge Doorways\nforge.polish.v1 (Setup) · forge.frame.v1 (Anvil Execute)"]
-    MFX["Apple Silicon MetalFX\n(Temporal Upscaling + Frame Interpolation)"]
+    Game["Windows Game with Intel XeSS\n(libxess.dll · libxess_fg.dll)"]
+    Ing["Shopkeep Ingress\n(Guest XeSS Channel & Vulkan Interop)"]
+    XeSS["xess.patron (MH_BUNDLE)\nQuality & Jitter Normalization"]
+    Forge["Blacksmith Forge\nCore Polish Config & Anvil GPU Timeline"]
+    MFX["Apple Silicon MetalFX\n(Temporal Upscaling & Frame Interpolation)"]
 
-    GAME --> ING
-    ING --> XESS
-    XESS --> FG
-    FG --> MFX
+    Game --> Ing
+    Ing --> XeSS
+    XeSS --> Forge
+    Forge --> MFX
 ```
 
-- **Drop-In Automatic Staging:** At launch, Blacksmith automatically stages both `libxess.dll` and `libxess_fg.dll` into the game's Wine prefix and restores any original DLLs cleanly on exit.
+- **Timeline-Locked Execution:** Configures MetalFX scalers through Forge's polish doorway and schedules every upscale and frame-interpolation pass onto Anvil's GPU timeline so resource barriers stay synchronized with surrounding render passes.
+- **Atomic Prefix Staging:** Stages both `libxess.dll` and `libxess_fg.dll` into the game prefix automatically at launch and restores any original files cleanly on exit.
+- **Clean-Room Implementation:** Contains zero Intel XeSS SDK source code or binaries—implementing only the public guest C ABI boundary over Blacksmith's Wine Patron bridge.
 
 ---
 
