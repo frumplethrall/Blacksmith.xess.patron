@@ -2,7 +2,7 @@
 
 The **Intel XeSS Patron (`xess.patron`)** translates **Intel XeSS** (`libxess.dll`) and **XeSS Frame Generation** (`libxess_fg.dll`) calls directly onto Apple Silicon **MetalFX** — enabling native Apple Silicon temporal upscaling and frame interpolation in games with XeSS support.
 
-- **Patron Version:** `0.2.1.0` (Minimum Blacksmith SDK: `0.4.1.0`, `sdk_abi = 1`)
+- **Patron Version:** `0.2.1.0` (Minimum Blacksmith SDK: `0.4.2.0`, `sdk_abi = 1`)
 - **Provides:** `polish.xess`, `guest.rpc.xess`
 - **Requires:** None (Blacksmith Forge Runtime only)
 - **Bundled Wine Payloads:** `libxess.dll`, `libxess_fg.dll` (`wine_override = native`)
